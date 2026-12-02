@@ -1,0 +1,24 @@
+# Build output
+/target/
+/release/
+/firmware/*.bin
+*.exe
+esp32/.pio/
+esp32/bin/
+esp32/managed_components/
+esp32/.dummy
+
+# Per-PC runtime files
+sw-pad-token.txt
+*.log
+
+# Signing keys: never publish
+*.jks
+*.keystore
+key.properties
+
+# Machine-specific
+local.properties
+.idea/
+*.iml
+.flutter-plugins-dependencies

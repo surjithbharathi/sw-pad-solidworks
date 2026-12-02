@@ -1,0 +1,607 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0e0f12">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="SW Pad">
+<link rel="manifest" id="manifest" href="/manifest.json">
+<link rel="icon" type="image/png" href="/app-192.png">
+<link rel="apple-touch-icon" href="/app-180.png">
+<title>SW Pad</title>
+<script>
+  // Point the manifest at a link that carries the token, so the installed app opens straight into the pad.
+  (() => {
+    const t = new URLSearchParams(location.search).get("t") || localStorage.getItem("swpad-token");
+    if (t) document.getElementById("manifest").href = "/manifest.json?t=" + encodeURIComponent(t);
+  })();
+  // Light or dark: your choice (☀/☾ button), else the phone's own setting.
+  function applyTheme() {
+    const saved = localStorage.getItem("swpad-theme");
+    const light = saved ? saved === "light" : matchMedia("(prefers-color-scheme: light)").matches;
+    document.documentElement.classList.toggle("light", light);
+    document.querySelector('meta[name="theme-color"]').content = light ? "#e9ecf1" : "#0e0f12";
+    const b = document.getElementById("theme");
+    if (b) b.textContent = light ? "☾" : "☀";
+    return light;
+  }
+  applyTheme();
+</script>
+<style>
+  :root {
+    --bg: #0e0f12; --panel: #17191e; --tile: #1f2228; --tile-hi: #2a2e36;
+    --text: #e9ebef; --muted: #8b919c; --line: #2b2f37;
+    --ok: #34c77b; --err: #ff5a5f;
+    --accent: #e8473c;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { overscroll-behavior: none; -webkit-touch-callout: none; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 500 13px/1.2 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { display: flex; flex-direction: column; user-select: none; -webkit-user-select: none;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+
+  header { display: flex; align-items: center; gap: 10px; padding: 12px 14px 6px; }
+  header h1 { font-size: 16px; margin: 0; letter-spacing: .3px; }
+  header h1 b { color: var(--accent); }
+  #status { margin-left: auto; font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  #dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  #dot.on { background: var(--ok); } #dot.off { background: var(--err); }
+
+  nav { display: flex; gap: 6px; padding: 6px 12px 10px; overflow-x: auto; scrollbar-width: none; }
+  nav::-webkit-scrollbar { display: none; }
+  nav button { flex: 1 0 auto; border: 1px solid var(--line); background: var(--panel); color: var(--muted);
+    border-radius: 999px; padding: 9px 10px; font: inherit; font-size: 12px; font-weight: 600; }
+  nav button.active { color: #fff; background: var(--g); border-color: var(--g); }
+
+  main { flex: 1; overflow-y: auto; padding: 0 12px 12px; }
+
+  /* Tool types strip (like SolidWorks' flyout): Rectangle → Corner / Center / 3 Point ... */
+  .tile .more { position: absolute; right: 7px; bottom: 6px; font-size: 10px; color: var(--muted); }
+  .tile.fam-open { border-color: #3d8bfd; background: var(--tile-hi); }
+  #opts { display: none; margin: 0 12px 10px; padding: 9px 10px 10px; border-radius: 14px;
+    background: var(--panel); border: 1px solid #3d8bfd88; }
+  #opts.show { display: block; animation: drop .15s ease-out; }
+  @keyframes drop { from { opacity: 0; transform: translateY(-6px); } }
+  #opts .head { display: flex; align-items: center; margin-bottom: 8px; font-size: 12px; font-weight: 700; color: #cfe0ff; }
+  #opts .head button { margin-left: auto; border: 0; background: none; color: var(--muted); font-size: 16px; padding: 0 4px; }
+  #opts .chips { display: flex; gap: 7px; overflow-x: auto; scrollbar-width: none; }
+  #opts .chips::-webkit-scrollbar { display: none; }
+  #opts .chip { flex: 0 0 auto; min-width: 74px; display: flex; flex-direction: column; align-items: center; gap: 5px;
+    padding: 8px 6px 7px; border-radius: 11px; border: 1px solid var(--line); background: var(--tile);
+    color: var(--text); font: 600 10.5px system-ui, sans-serif; touch-action: manipulation; }
+  #opts .chip img { width: 32px; height: 32px; }
+  #opts .chip img.light { background: #e9ebef; border-radius: 8px; padding: 5px; box-sizing: border-box; }
+  #opts .chip.cur { border-color: #3d8bfd; background: #3d8bfd26; }
+  #opts .chip:active { transform: scale(.94); }
+  #opts .chip.ok { border-color: var(--ok); } #opts .chip.err { border-color: var(--err); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+  .tile { position: relative; aspect-ratio: 1 / 0.92; border: 1px solid var(--line); border-radius: 14px;
+    background: var(--tile); color: var(--text); font: inherit; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 7px; padding: 6px; touch-action: manipulation;
+    transition: transform .06s, background .15s, border-color .15s; }
+  .tile::before { content: ""; position: absolute; inset: 0 auto auto 0; width: 100%; height: 3px;
+    border-radius: 14px 14px 0 0; background: var(--g); opacity: .85; }
+  .tile .ic { font-size: 24px; line-height: 1; color: var(--g); font-weight: 700; }
+  .tile .lb { font-size: 11.5px; text-align: center; color: var(--text); }
+  .tile img.ic { width: 40px; height: 40px; object-fit: contain; pointer-events: none; }
+  footer .tile img.ic { width: 26px; height: 26px; }
+  .tile:active { transform: scale(.94); background: var(--tile-hi); }
+  .tile.ok { border-color: var(--ok); } .tile.err { border-color: var(--err); }
+
+  footer { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; background: var(--panel);
+    border-top: 1px solid var(--line); padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); }
+  footer .tile { aspect-ratio: auto; height: 58px; border-radius: 12px; gap: 4px; --g: #aeb4bf; }
+  footer .tile::before { display: none; }
+  footer .tile .ic { font-size: 19px; }
+  footer .tile .lb { font-size: 9.5px; color: var(--muted); }
+
+  #toast { position: fixed; left: 50%; bottom: calc(86px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+    background: #2a1416; color: #ffd6d7; border: 1px solid var(--err); border-radius: 10px; padding: 10px 14px;
+    max-width: 90vw; font-size: 12.5px; opacity: 0; pointer-events: none; transition: opacity .2s; }
+  #toast.show { opacity: 1; }
+  #gate { margin: 40px 20px; color: var(--muted); text-align: center; line-height: 1.5; }
+
+  /* Always-visible Escape, top-left */
+  #topesc { display: flex; align-items: center; gap: 6px; height: 38px; padding: 0 12px 0 8px; margin: -4px 0 -4px -4px;
+    border: 1px solid #ff5a5f66; border-radius: 12px; background: #ff5a5f1a; color: #ffd6d7;
+    font: 700 13px system-ui, sans-serif; touch-action: manipulation; transition: transform .06s, background .15s; }
+  #topesc img { width: 22px; height: 22px; }
+  #topesc:active { transform: scale(.93); background: #ff5a5f40; }
+  #topesc.ok { border-color: var(--ok); } #topesc.err { border-color: var(--err); }
+  header { position: relative; z-index: 6; } /* stays above the number pad */
+
+  /* Multi-select toggle: holds Ctrl on the PC while you click */
+  #multi { display: flex; align-items: center; gap: 7px; height: 38px; padding: 0 12px; margin: -4px 0;
+    border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--muted);
+    font: 700 13px system-ui, sans-serif; touch-action: manipulation; }
+  #multi .dot { width: 10px; height: 10px; border-radius: 50%; border: 2px solid currentColor; }
+  #multi.on { color: #fff; background: #3d8bfd; border-color: #3d8bfd; box-shadow: 0 0 0 3px #3d8bfd40; }
+  #multi.on .dot { background: #fff; border-color: #fff; animation: pulse 1.2s ease-in-out infinite; }
+  #multi:active { transform: scale(.94); }
+  #status { min-width: 0; } #stxt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 34vw; }
+  @media (max-width: 420px) { header h1 { display: none; } }
+
+  /* Web-app chrome */
+  #install { display: none; border: 1px solid #3d8bfd; background: #3d8bfd22; color: #cfe0ff; border-radius: 999px;
+    padding: 5px 11px; font: 600 11.5px system-ui, sans-serif; }
+  #install.show { display: inline-block; }
+  #offline { position: fixed; inset: 0; z-index: 10; background: #0e0f12f2; display: none; flex-direction: column;
+    align-items: center; justify-content: center; gap: 14px; text-align: center; padding: 30px; }
+  #offline.show { display: flex; }
+  #offline img { width: 72px; height: 72px; opacity: .9; animation: pulse 1.6s ease-in-out infinite; }
+  #offline h2 { margin: 0; font-size: 18px; }
+  #offline p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; max-width: 300px; }
+  #offline button { margin-top: 6px; border: 0; background: #3d8bfd; color: #fff; border-radius: 12px;
+    padding: 12px 22px; font: 600 14px system-ui, sans-serif; }
+  @keyframes pulse { 50% { opacity: .35; transform: scale(.94); } }
+
+  /* Number pad for dimensions */
+  #pad { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; background: var(--panel);
+    border-top: 2px solid #3d8bfd; border-radius: 18px 18px 0 0; box-shadow: 0 -12px 40px #000a;
+    padding: 10px 12px calc(12px + env(safe-area-inset-bottom)); transform: translateY(105%);
+    transition: transform .22s ease; }
+  #pad.open { transform: none; }
+  #pad .top { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  #pad .title { font-weight: 700; font-size: 14px; }
+  #pad .hint { font-size: 11.5px; color: var(--muted); flex: 1; }
+  #pad .hint.live { color: var(--ok); }
+  #pad .x { border: 0; background: var(--tile); color: var(--muted); width: 34px; height: 34px;
+    border-radius: 10px; font-size: 16px; }
+  #disp { height: 52px; border-radius: 12px; background: #0a0b0d; border: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: flex-end; padding: 0 14px; margin-bottom: 8px;
+    font: 600 28px/1 ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: 1px; overflow: hidden; }
+  #disp:empty::before { content: "type a value"; color: #4a4f59; font-size: 15px; font-family: system-ui, sans-serif; }
+  .keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
+  .keys button { height: 58px; border: 1px solid var(--line); border-radius: 12px; background: var(--tile);
+    color: var(--text); font: 600 22px/1 system-ui, sans-serif; touch-action: manipulation; }
+  .keys button:active { background: var(--tile-hi); transform: scale(.96); }
+  .keys .op { color: #3d8bfd; }
+  .keys .esc { color: var(--err); font-size: 15px; }
+  .keys .enter { background: #3d8bfd; border-color: #3d8bfd; color: #fff; font-size: 22px; }
+  .keys .small { font-size: 15px; }
+
+  /* SolidWorks logo and the light/dark switch */
+  #logo { width: 30px; height: 30px; flex: 0 0 auto; }
+  #theme { border: 1px solid var(--line); background: var(--panel); color: var(--muted); border-radius: 12px;
+    width: 38px; height: 38px; margin: -4px 0; font-size: 17px; line-height: 1; touch-action: manipulation; }
+  #theme:active { transform: scale(.93); }
+
+  /* Light mode */
+  html.light {
+    --bg: #e9ecf1; --panel: #f7f8fa; --tile: #ffffff; --tile-hi: #e3e7ee;
+    --text: #1c1f24; --muted: #5f6672; --line: #d2d7df;
+  }
+  html.light #opts .head { color: #1f4fa0; }
+  html.light #opts .chip.cur { background: #3d8bfd1f; }
+  html.light #toast { background: #ffe5e6; color: #a1221c; }
+  html.light #topesc { color: #b3261e; background: #ff5a5f14; }
+  html.light #install { color: #1f4fa0; }
+  html.light #offline { background: #e9ecf1f2; }
+  html.light #pad { box-shadow: 0 -12px 40px #0003; }
+  html.light #disp { background: #ffffff; }
+  html.light #disp:empty::before { color: #9aa1ad; }
+  html.light .tile { box-shadow: 0 1px 2px #0000000f; }
+</style>
+</head>
+<body>
+<header>
+  <button id="topesc" aria-label="Escape"><img src="/icon/esc.png" alt="">Esc</button>
+  <button id="multi" aria-pressed="false" aria-label="Multi-select (hold Ctrl)"><span class="dot"></span>Multi</button>
+  <img id="logo" src="/logo.png" alt="SolidWorks">
+  <h1><b>SW</b> Pad</h1>
+  <button id="install">⤓ Install app</button>
+  <div id="status"><span id="dot"></span><span id="stxt">connecting…</span></div>
+  <button id="theme" aria-label="Light or dark mode"></button>
+</header>
+<nav id="tabs"></nav>
+<div id="opts" aria-label="Tool types">
+  <div class="head"><span id="optsTitle"></span><button id="optsClose" aria-label="Hide types">✕</button></div>
+  <div class="chips" id="chips"></div>
+</div>
+<main><div class="grid" id="grid"></div></main>
+<footer id="bar"></footer>
+<div id="toast"></div>
+
+<div id="offline" role="alert">
+  <img src="/app-192.png" alt="">
+  <h2>Reconnecting to PC…</h2>
+  <p>Make sure <b>sw-pad.exe</b> is running on the PC and your phone is on the same network.</p>
+  <button id="retry">Try now</button>
+</div>
+
+<section id="pad" aria-label="Dimension number pad">
+  <div class="top">
+    <span class="title">⌨ Value</span>
+    <span class="hint" id="padhint">Click a value box in SolidWorks</span>
+    <button class="x" id="padclose" aria-label="Close number pad">⌄</button>
+  </div>
+  <div id="disp"></div>
+  <div class="keys">
+    <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button><button data-k="back" class="op">⌫</button>
+    <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button><button data-k="minus" class="op">−</button>
+    <button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button><button data-k="plus" class="op">+</button>
+    <button data-k="0">0</button><button data-k="dot">.</button><button data-k="mul" class="op">×</button><button data-k="div" class="op">÷</button>
+    <button data-k="clear" class="op small">Clear</button><button data-k="tab" class="op small">Tab ⇥</button><button data-k="esc" class="esc">Esc</button><button data-k="enter" class="enter">✔</button>
+  </div>
+</section>
+
+<script>
+const COLORS = { "Features": "#e8473c", "Sheet Metal": "#4cc46a", "Weldments": "#f07c2a", "Sketch": "#3d8bfd", "View": "#20b2a5", "Assembly": "#a970ff", "Drawing": "#e0a030" };
+// Which tab to show for each SolidWorks mode (from /api/state).
+const MODE_TAB = { part: "Features", sheetmetal: "Sheet Metal", weldment: "Weldments", sketch: "Sketch", assembly: "Assembly", drawing: "Drawing" };
+const MODE_NAME = { part: "Part", sheetmetal: "Sheet Metal", weldment: "Weldment", sketch: "Sketch", assembly: "Assembly", drawing: "Drawing", none: "No document", off: "SolidWorks closed", busy: "SolidWorks busy (dialog open?)" };
+let lastMode = null;
+const qs = new URLSearchParams(location.search);
+let token = qs.get("t") || localStorage.getItem("swpad-token") || "";
+if (qs.get("t")) localStorage.setItem("swpad-token", token);
+
+const $ = id => document.getElementById(id);
+let actions = [], current = localStorage.getItem("swpad-tab") || "Features";
+
+function setStatus(ok, text) { $("dot").className = ok ? "on" : "off"; $("stxt").textContent = text; }
+let toastTimer;
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 3200);
+}
+
+// ── Tools with types (Rectangle, Circle, Arc, Line, Slot, ...) ──
+// Their types are the actions in group "@<tile id>". The tile shows and runs the type
+// you used last; tapping it also opens a strip with all the types to switch between.
+let openFamily = null;
+const typesOf = id => actions.filter(a => a.group === "@" + id);
+// Tools whose tile only opens the strip (nothing runs until you pick): relations need
+// you to choose which one, so tapping "Relations" must not apply a relation by itself.
+const PICK_ONLY = ["relation"];
+// SolidWorks' relation symbols are dark glyphs: show them on a light badge, as in SolidWorks.
+const LIGHT_BADGE = id => id.startsWith("rel_") && id !== "rel_add" && id !== "rel_show";
+function chosenType(id) {
+  const types = typesOf(id);
+  return types.find(t => t.id === localStorage.getItem("swpad-type-" + id)) || types[0];
+}
+function showTypes(id) { openFamily = id; renderTypes(); markOpenTile(); }
+function hideTypes() { if (openFamily) { openFamily = null; renderTypes(); markOpenTile(); } }
+function markOpenTile() {
+  document.querySelectorAll("#grid .tile").forEach(t => t.classList.toggle("fam-open", t.dataset.id === openFamily));
+}
+function renderTypes() {
+  const box = $("opts");
+  const fam = openFamily && actions.find(a => a.id === openFamily);
+  if (!fam || fam.group !== current) { box.classList.remove("show"); return; }
+  const pickOnly = PICK_ONLY.includes(fam.id);
+  const cur = pickOnly ? null : chosenType(fam.id);
+  $("optsTitle").textContent = pickOnly ? "Relations · select the entities first" : fam.label + " type";
+  // Relations: only the ones SolidWorks offers for what is selected (as in its Add Relations box).
+  const allowed = fam.id === "relation" && relList ? relList.split(",") : null;
+  const shownTypes = typesOf(fam.id).filter(t => !allowed || !LIGHT_BADGE(t.id) || allowed.includes(t.id));
+  $("chips").replaceChildren(...shownTypes.map(t => {
+    const c = document.createElement("button");
+    c.className = "chip" + (cur && t.id === cur.id ? " cur" : "");
+    const img = document.createElement("img");
+    img.alt = ""; img.draggable = false; img.src = `/icon/${encodeURIComponent(t.id)}.png`;
+    if (LIGHT_BADGE(t.id)) img.className = "light";
+    const lb = document.createElement("span"); lb.textContent = t.label;
+    c.append(img, lb);
+    c.onclick = () => {
+      run(t, c, true);
+      if (!pickOnly) {
+        localStorage.setItem("swpad-type-" + fam.id, t.id);
+        render(); // tile now shows this type's icon
+      }
+    };
+    return c;
+  }));
+  box.classList.add("show");
+}
+$("optsClose").onclick = () => {
+  if (openFamily === "relation" && relAuto) relSuppressed = true; // you closed it: stay closed for this selection
+  hideTypes();
+};
+
+// Relations pop up by themselves (like SolidWorks' context toolbar) when you select
+// several things in a sketch, or anything while Multi is on. They hide when the
+// selection is cleared. Closing them with ✕ keeps them closed until the selection is cleared.
+let relAuto = false, relSuppressed = false, relList = "";
+function autoRelations(s) {
+  const sel = s.sel || 0;
+  const rels = sel ? (s.rels || "") : "";
+  if (rels !== relList) { relList = rels; if (openFamily === "relation") renderTypes(); }
+  const want = s.mode === "sketch" && (sel >= 2 || (s.multi && sel >= 1));
+  if (sel === 0) relSuppressed = false;
+  if (want && !relSuppressed && openFamily !== "relation") {
+    if (current !== "Sketch") { current = "Sketch"; render(); }
+    showTypes("relation");
+    relAuto = true;
+    if (navigator.vibrate) navigator.vibrate(10);
+  } else if (!want && relAuto && openFamily === "relation") {
+    hideTypes();
+    relAuto = false;
+  }
+  if (openFamily !== "relation") relAuto = false;
+  // Show how many are selected in the strip title.
+  if (openFamily === "relation") {
+    $("optsTitle").textContent = sel ? `Relations · ${sel} selected` : "Relations · select the entities first";
+  }
+}
+
+function tile(a) {
+  const b = document.createElement("button");
+  b.className = "tile";
+  b.dataset.id = a.id;
+  b.style.setProperty("--g", COLORS[a.group] || "#aeb4bf");
+  const hasTypes = typesOf(a.id).length > 0;
+  const pickOnly = PICK_ONLY.includes(a.id);
+  const shown = hasTypes && !pickOnly ? chosenType(a.id) : a; // a tool with types shows the type in use
+  // SolidWorks' own icon; if it fails to load, show the symbol instead.
+  const img = document.createElement("img");
+  img.className = "ic img"; img.alt = ""; img.draggable = false;
+  img.src = `/icon/${encodeURIComponent(shown.id)}.png`;
+  img.onerror = () => { const s = document.createElement("span"); s.className = "ic"; s.textContent = a.icon; img.replaceWith(s); };
+  const lb = document.createElement("span");
+  lb.className = "lb"; lb.textContent = a.label;
+  b.append(img, lb);
+  if (hasTypes) {
+    const m = document.createElement("span"); m.className = "more"; m.textContent = "▾";
+    b.append(m);
+    b.addEventListener("click", () => {
+      if (pickOnly) {
+        // Just open (or close) the strip; nothing is applied until you pick.
+        if (navigator.vibrate) navigator.vibrate(12);
+        openFamily === a.id ? hideTypes() : showTypes(a.id);
+        return;
+      }
+      run(chosenType(a.id), b, true);
+      showTypes(a.id);
+    });
+  } else {
+    b.addEventListener("click", () => run(a, b));
+  }
+  return b;
+}
+
+// keepTypes: the tap came from a tool with types (or its strip), so leave the strip open.
+// Any other tool closes it, except view/undo buttons that don't change the sketch tool.
+const KEEPS_TYPES = ["undo", "redo", "fit", "zin", "zout", "normal", "front", "back", "left", "right", "top", "bottom", "iso", "viewsel", "redraw", "dim"];
+async function run(a, el, keepTypes) {
+  if (navigator.vibrate) navigator.vibrate(12);
+  if (a.id === "ok" || a.id === "esc") dismissPad();
+  if (!keepTypes && !KEEPS_TYPES.includes(a.id)) hideTypes();
+  try {
+    const r = await fetch(`/api/run?a=${encodeURIComponent(a.id)}&t=${encodeURIComponent(token)}`, { method: "POST" });
+    const j = await r.json();
+    flash(el, j.ok);
+    if (!j.ok) toast(j.error || "Failed");
+    setTimeout(poll, 350); // e.g. Sketch / Exit Sketch: switch tabs right away
+  } catch {
+    flash(el, false); setStatus(false, "PC not reachable"); toast("Can't reach the PC. Is sw-pad running and on the same Wi-Fi?");
+  }
+}
+function flash(el, ok) {
+  el.classList.add(ok ? "ok" : "err");
+  setTimeout(() => el.classList.remove("ok", "err"), 450);
+}
+
+// The PC orders each tab by how much you use its tools. A newer order is picked up here, on
+// the next tab switch / mode change, so tiles never move while you're looking at them.
+let nextActions = null;
+async function refreshOrder() {
+  try {
+    const r = await fetch(`/api/actions?t=${encodeURIComponent(token)}`);
+    if (r.ok) {
+      const list = await r.json();
+      if (JSON.stringify(list.map(a => a.id)) !== JSON.stringify(actions.map(a => a.id))) nextActions = list;
+    }
+  } catch {}
+}
+setInterval(refreshOrder, 5 * 60 * 1000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshOrder(); });
+
+function render() {
+  if (nextActions) { actions = nextActions; nextActions = null; }
+  const groups = [...new Set(actions.map(a => a.group))].filter(g => g !== "Edit" && !g.startsWith("@"));
+  if (!groups.includes(current)) current = groups[0];
+  $("tabs").replaceChildren(...groups.map(g => {
+    const b = document.createElement("button");
+    b.textContent = g; b.style.setProperty("--g", COLORS[g]);
+    if (g === current) b.className = "active";
+    if (g === MODE_TAB[lastMode]) b.textContent = "● " + g;
+    b.onclick = () => { current = g; localStorage.setItem("swpad-tab", g); hideTypes(); render(); };
+    return b;
+  }));
+  $("grid").replaceChildren(...actions.filter(a => a.group === current).map(tile));
+  $("bar").replaceChildren(...actions.filter(a => a.group === "Edit").map(tile));
+  renderTypes();
+  markOpenTile();
+}
+
+async function load() {
+  if (!token) {
+    $("grid").outerHTML = `<p id="gate">Open the full link (with <code>?t=…</code>) printed in the sw-pad window on your PC, or scan its QR code.</p>`;
+    setStatus(false, "no token"); return;
+  }
+  try {
+    const r = await fetch(`/api/actions?t=${encodeURIComponent(token)}`);
+    if (r.status === 403) { setStatus(false, "wrong token"); toast("Token rejected. Re-open the link printed on the PC."); return; }
+    actions = await r.json();
+    render();
+    poll();
+    setInterval(poll, 800);
+  } catch { setStatus(false, "PC not reachable"); }
+}
+
+// Follow SolidWorks: when its mode changes (open a sketch, switch to an assembly...),
+// jump to that tab. Between changes you can still pick any tab yourself.
+let polling = false;
+async function poll() {
+  if (polling || document.hidden) return;
+  polling = true;
+  try {
+    const r = await fetch(`/api/state?t=${encodeURIComponent(token)}`);
+    const s = await r.json();
+    online(true);
+    const doc = s.doc ? " · " + s.doc.replace(/\.(sldprt|sldasm|slddrw)$/i, "") : "";
+    setStatus(s.mode !== "off", (MODE_NAME[s.mode] || s.mode) + doc);
+    updatePad(s.inputId, s.modify);
+    setMulti(!!s.multi, s.multiCount || 0);
+    autoRelations(s);
+    if (s.mode !== lastMode) {
+      if (lastMode === "sketch") openFamily = null; // left the sketch: hide the types strip
+      lastMode = s.mode;
+      const tab = MODE_TAB[s.mode];
+      if (tab && actions.some(a => a.group === tab)) {
+        current = tab;
+        if (navigator.vibrate) navigator.vibrate([8, 40, 8]);
+      }
+      render();
+    }
+  } catch { setStatus(false, "PC not reachable"); online(false); }
+  polling = false;
+}
+
+// ── Web-app behaviour ─────────────────────────────────────────
+// Full-screen "Reconnecting" after two missed polls; gone as soon as the PC answers.
+let misses = 0;
+function online(ok) {
+  misses = ok ? 0 : misses + 1;
+  $("offline").classList.toggle("show", misses >= 2);
+}
+$("retry").onclick = () => { poll(); if (!actions.length) load(); };
+
+// Multi-select without Ctrl: while on, the PC remembers SolidWorks' selection, so plain
+// mouse clicks keep adding items. Click empty space to start the list over. It turns
+// off when you tap Multi again or run a tool (relations keep it on).
+let multiOn = false;
+function setMulti(on, count = 0) {
+  if (on && !multiOn) toast("Multi-select ON: just click edges/faces/lines. Click empty space to start over.");
+  multiOn = on;
+  $("multi").classList.toggle("on", on);
+  $("multi").setAttribute("aria-pressed", on);
+  $("multi").lastChild.textContent = on && count ? `Multi · ${count}` : "Multi";
+}
+$("multi").onclick = async () => {
+  if (navigator.vibrate) navigator.vibrate(15);
+  try {
+    const r = await fetch(`/api/multi?k=${multiOn ? "off" : "on"}&t=${encodeURIComponent(token)}`, { method: "POST" });
+    const j = await r.json();
+    if (!j.ok) { toast(j.error || "Failed"); return; }
+    setMulti(!!j.multi, j.multiCount || 0);
+  } catch { toast("Can't reach the PC."); }
+};
+
+// Top-left Esc: same as the Esc button in the bottom bar (cancels the current SolidWorks command).
+applyTheme(); // shows the right symbol on the button
+$("theme").onclick = () => {
+  const light = !document.documentElement.classList.contains("light");
+  localStorage.setItem("swpad-theme", light ? "light" : "dark");
+  applyTheme();
+};
+$("topesc").onclick = () => {
+  const a = actions.find(x => x.id === "esc");
+  if (a) run(a, $("topesc"));
+};
+
+// Installable app (needs HTTPS or localhost for the service worker).
+if ("serviceWorker" in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+}
+let installEvt = null;
+window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvt = e; $("install").classList.add("show"); });
+window.addEventListener("appinstalled", () => $("install").classList.remove("show"));
+$("install").onclick = async () => {
+  if (!installEvt) return;
+  installEvt.prompt();
+  await installEvt.userChoice;
+  installEvt = null; $("install").classList.remove("show");
+};
+// iPhone/iPad Safari has no install prompt: point at Share → Add to Home Screen once.
+const standalone = matchMedia("(display-mode: standalone)").matches || matchMedia("(display-mode: fullscreen)").matches || navigator.standalone;
+if (!standalone && /iphone|ipad|ipod/i.test(navigator.userAgent) && !localStorage.getItem("swpad-ios-tip")) {
+  setTimeout(() => toast("Install: tap Share ⬆ then “Add to Home Screen”"), 1500);
+  localStorage.setItem("swpad-ios-tip", "1");
+}
+
+// Keep the phone screen on while the pad is open (HTTPS only; silently skipped otherwise).
+let wakeLock = null;
+async function keepAwake() {
+  try { if ("wakeLock" in navigator && !document.hidden) wakeLock = await navigator.wakeLock.request("screen"); } catch {}
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) keepAwake(); });
+keepAwake();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+
+// ── Number pad ────────────────────────────────────────────────
+// Opens only when SolidWorks asks for a number: the Modify dimension box (after you
+// place a dimension), or a PropertyManager value like Edge-Flange length. Tapping
+// Smart Dim itself does not open it.
+// Closes when you press ✔ / Esc / ⌄ on the phone, or when the box goes away in
+// SolidWorks (OK / ✕ there). After you close it, it stays closed for that same box:
+// SolidWorks often keeps the cursor in the box after Enter, which used to keep the pad up.
+let padSticky = false;   // (unused now: kept so openPad/closePad stay simple)
+let activeId = 0;        // the SolidWorks box with the cursor (0 = none)
+let dismissedId = 0;     // the box you finished/closed the pad for
+let buf = "", fastTimer = null;
+const SHOW = { dot: ".", minus: "-", plus: "+", mul: "*", div: "/" };
+const padIsOpen = () => $("pad").classList.contains("open");
+
+function openPad(sticky) {
+  padSticky = padSticky || sticky;
+  $("pad").classList.add("open");
+  if (!fastTimer) fastTimer = setInterval(poll, 300); // notice SolidWorks changes quickly
+}
+function closePad() {
+  padSticky = false; buf = ""; $("disp").textContent = "";
+  $("pad").classList.remove("open");
+  clearInterval(fastTimer); fastTimer = null;
+}
+// You closed it (✔, Esc, ⌄): don't reopen for the box that is still active.
+function dismissPad() {
+  dismissedId = activeId;
+  closePad();
+}
+
+function updatePad(id, isModify) {
+  id = id || 0;
+  if (id !== activeId) {
+    if (id === 0) {
+      // The box went away in SolidWorks (OK / ✕ / Enter there).
+      dismissedId = 0;
+      if (padIsOpen() && !padSticky) closePad();
+    } else if (id !== dismissedId) {
+      // A new box got the cursor.
+      padSticky = false;
+      buf = ""; $("disp").textContent = "";
+      openPad(false);
+      if (navigator.vibrate) navigator.vibrate(20);
+    }
+    activeId = id;
+  }
+  const h = $("padhint");
+  h.textContent = isModify ? "Dimension box open, type the value"
+    : id ? "Value box active · Clear first to replace"
+    : "Click a value box in SolidWorks";
+  h.classList.toggle("live", !!id);
+}
+
+async function padKey(k, el) {
+  if (navigator.vibrate) navigator.vibrate(8);
+  try {
+    const r = await fetch(`/api/key?k=${k}&t=${encodeURIComponent(token)}`, { method: "POST" });
+    const j = await r.json();
+    if (!j.ok) { flash(el, false); toast(j.error || "Failed"); return; }
+    if (k === "enter" || k === "esc") { dismissPad(); setTimeout(poll, 250); return; }
+    if (k === "back") buf = buf.slice(0, -1);
+    else if (k === "clear" || k === "tab") buf = "";
+    else buf += SHOW[k] ?? k;
+    $("disp").textContent = buf;
+  } catch { toast("Can't reach the PC."); }
+}
+document.querySelectorAll(".keys button").forEach(b => b.addEventListener("click", () => padKey(b.dataset.k, b)));
+$("padclose").onclick = dismissPad;
+load();
+</script>
+</body>
+</html>
